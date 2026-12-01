@@ -57,6 +57,35 @@ describe("config validation", () => {
 
   it("the shipped example config is valid", () => {
     const raw = JSON.parse(fs.readFileSync(path.join(gatewayRoot, "gateway.config.example.json"), "utf-8"));
-    expect(() => parseConfig(raw)).not.toThrow();
+    const cfg = parseConfig(raw);
+    expect(cfg.profiles.agy?.backend).toBe("agy");
+  });
+
+  it("parses agy-specific fields and rejects isolated mode on non-claude backends", () => {
+    const cfg = parseConfig({
+      profiles: {
+        agy: {
+          backend: "agy",
+          workspace: "workspace/agy",
+          model: "gemini-4-neon-high",
+          agyPath: "/opt/agy/agy.exe",
+          effort: "high",
+          dangerouslySkipPermissions: false,
+          agySandbox: true,
+          turnTimeoutMinutes: 20,
+        },
+      },
+      bots: { me: { channel: "local", profiles: ["agy"], defaultProfile: "agy" } },
+    });
+    expect(cfg.profiles.agy?.agyPath).toBe("/opt/agy/agy.exe");
+    expect(cfg.profiles.agy?.effort).toBe("high");
+    expect(cfg.profiles.agy?.agySandbox).toBe(true);
+
+    expect(() =>
+      parseConfig({
+        profiles: { bad: { backend: "agy", workspace: "workspace/bad", isolated: true } },
+        bots: { me: { channel: "local", profiles: ["bad"], defaultProfile: "bad" } },
+      }),
+    ).toThrow(/backend "agy" does not support isolated mode/);
   });
 });

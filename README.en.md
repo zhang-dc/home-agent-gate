@@ -2,9 +2,9 @@
 
 [中文](README.md)
 
-A self-hosted **IM ↔ AI agent gateway**. The message and access layers are built in-house; **context management and reasoning are delegated to agent harnesses** (Claude Code via the Agent SDK, or the Codex CLI).
+A self-hosted **IM ↔ AI agent gateway**. The message and access layers are built in-house; **context management and reasoning are delegated to agent harnesses** (Claude Code via the Agent SDK, Codex CLI, or Antigravity CLI `agy`).
 
-- Chat with Claude Code / Codex running on your own machine from WeChat, QQ, a TV client or a local terminal — with their full tools, skills, MCP servers and CLAUDE.md, inside a workspace you choose.
+- Chat with Claude Code / Codex / Antigravity CLI running on your own machine from WeChat, QQ, a TV client or a local terminal — with their full tools, skills, MCP servers and CLAUDE.md / AGENTS.md, inside a workspace you choose.
 - Strictly serial per chat: messages that arrive while a turn runs are queued and merged into the next turn.
 - Several named contexts per chat (profile = backend × workspace × persona): switch with `/ctx use`, hand over across backends with `/handoff`.
 - Public bots for strangers: isolated mode loads no local config, exposes only allowlisted tools, blocks WebFetch to private addresses, and the gateway refuses to start on an unsafe config.
@@ -16,13 +16,13 @@ A self-hosted **IM ↔ AI agent gateway**. The message and access layers are bui
  WeChat ilink bot ─long poll─┐
  QQ bot ─WebSocket───────────┤                        ┌─ "assistant" ─▶ ClaudeBackend ─▶ Agent SDK query({ resume, cwd })
  TV client ─HTTP long poll───┼─▶ Channel ─InboundMessage─▶ Dispatcher ─┼─ "codex" ─────▶ CodexBackend ─▶ codex exec [resume] --json
- terminal / POST /chat ──────┘      ▲                     │ serial, merge └─ "public" ───▶ ClaudeBackend(isolated) + tool-guard
-                                    └── sendText (chunked, Markdown stripped)
+ terminal / POST /chat ──────┘      ▲                     │ serial, merge ├─ "agy" ───────▶ AgyBackend ──▶ agy -p --output-format json
+                                    └── sendText (chunked, Markdown stripped) └─ "public" ───▶ ClaudeBackend(isolated) + tool-guard
    SessionStore / KVFile in state/ (session id per chatKey#profile)    panel :18790    publish :18792
 ```
 
 - `src/core/` — dispatcher (routing, queueing, commands), session / KV stores, rendering, outbox
-- `src/backends/` — `claude.ts`, `codex.ts`, `echo.ts` (demo, no model), `tool-guard.ts`
+- `src/backends/` — `claude.ts`, `codex.ts`, `agy.ts` (Antigravity CLI `agy -p --output-format json`, `--conversation` resume), `echo.ts` (demo, no model), `tool-guard.ts`
 - `src/channels/` — `weixin/`, `qqbot/`, `tv/`, `local/`
 - `src/server/` — `panel.ts`, `publish.ts`; `src/cli/login-weixin.ts` — WeChat QR login
 
@@ -42,7 +42,12 @@ curl -s -X POST http://127.0.0.1:18800/chat -d '{"text":"hello","user":"alice"}'
 # {"replies":["[echo #1] hello"]}
 ```
 
-The request is held until the turn completes. For a real model, log in to Claude Code (or set `ANTHROPIC_API_KEY`) and send `/ctx use assistant`; for Codex, log in to the `codex` CLI and `/ctx use codex`. `pnpm smoke <profile>` checks a backend on its own.
+The request is held until the turn completes. For a real model:
+- **Claude**: log in to Claude Code (or set `ANTHROPIC_API_KEY`) and send `/ctx use assistant`.
+- **Codex**: log in to the `codex` CLI and send `/ctx use codex`.
+- **agy (Antigravity CLI)**: install the `agy` CLI, sign in interactively once (headless mode uses cached credentials), and send `/ctx use agy` (or set `defaultProfile` to `"agy"`). On Windows, point `agyPath` directly to `agy.exe` so prompts bypass `cmd.exe` quoting and length limits. Run `agy models` for valid `model` slugs.
+
+`pnpm smoke <profile>` checks any profile's backend on its own.
 
 ## Commands
 
@@ -57,7 +62,7 @@ The request is held until the turn completes. For a real model, log in to Claude
 
 Other slash messages go to the model unchanged (they may be skills). Sessions are stored per `chatKey#profile` in `state/`; `session.idleResetMinutes` starts a fresh session after inactivity.
 
-Non-isolated Claude / Codex profiles have full shell and file access on your machine — only attach them to bots that answer just you (`allowFrom`).
+Non-isolated Claude / Codex / agy profiles have full shell and file access on your machine — only attach them to bots that answer just you (`allowFrom`). `isolated: true` is supported by the `claude` backend only.
 
 ## Channels
 

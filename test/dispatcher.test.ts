@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
+import { BackendQuotaExceededError, type ReasoningBackend } from "../src/core/backend.js";
 import { HANDOFF_BRIEF_PROMPT } from "../src/core/dispatcher.js";
 import { CHAT, FakeBackend, makeDispatcher, msg } from "./helpers.js";
 
@@ -161,5 +162,50 @@ describe("Dispatcher: commands", () => {
     const { dispatcher, channel } = makeDispatcher({ a: new FakeBackend("a") });
     dispatcher.handleInbound(msg("/status"));
     await vi.waitFor(() => expect(channel.texts()[0]).toContain("上下文: a"));
+  });
+
+  it("falls back to another configured backend when quota is exhausted", async () => {
+    const agy: ReasoningBackend = {
+      id: "agy",
+      async runTurn() {
+        throw new BackendQuotaExceededError("agy");
+      },
+    };
+    const codex = new FakeBackend("codex", () => "handled by codex");
+    codex.auto = true;
+
+    const { dispatcher, channel } = makeDispatcher({ agy, codex }, "agy");
+    dispatcher.handleInbound(msg("do the job"));
+
+    await vi.waitFor(() => expect(codex.calls).toHaveLength(1));
+    expect(codex.calls[0]!.prompt).toContain("do the job");
+    await vi.waitFor(() =>
+      expect(channel.texts()).toEqual([
+        "Agy 用量额度已耗尽，这条消息改由 Codex 处理。",
+        "handled by codex",
+      ]),
+    );
+  });
+
+  it("reports quota exhaustion when all fallback backends are exhausted", async () => {
+    const agy: ReasoningBackend = {
+      id: "agy",
+      async runTurn() {
+        throw new BackendQuotaExceededError("agy");
+      },
+    };
+    const codex: ReasoningBackend = {
+      id: "codex",
+      async runTurn() {
+        throw new BackendQuotaExceededError("codex");
+      },
+    };
+
+    const { dispatcher, channel } = makeDispatcher({ agy, codex }, "agy");
+    dispatcher.handleInbound(msg("do the job"));
+
+    await vi.waitFor(() =>
+      expect(channel.texts().at(-1)).toBe("各后端的用量额度都已耗尽，这条消息暂时无法处理。"),
+    );
   });
 });

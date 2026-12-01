@@ -2,9 +2,9 @@
 
 [English](README.en.md)
 
-自建的 **IM ↔ AI Agent 网关**：消息层、接入层自己实现，**上下文管理和推理交还给 agent harness**（Claude Code via Agent SDK / Codex CLI）。
+自建的 **IM ↔ AI Agent 网关**：消息层、接入层自己实现，**上下文管理和推理交还给 agent harness**（Claude Code via Agent SDK / Codex CLI / Antigravity CLI `agy`）。
 
-- 在微信、QQ、电视或本地终端里和你自己机器上的 Claude Code / Codex 对话，它们带着完整的工具、skills、MCP、CLAUDE.md 在你指定的工作区里干活
+- 在微信、QQ、电视或本地终端里和你自己机器上的 Claude Code / Codex / Antigravity CLI 对话，它们带着完整的工具、skills、MCP、CLAUDE.md / AGENTS.md 在你指定的工作区里干活
 - 单聊内严格串行：模型在跑时新消息自动排队，空闲后合并成下一轮
 - 一个聊天可以挂多个"上下文"（profile = 后端 × 工作区 × 人设），`/ctx use` 随时切换，`/handoff` 带着交接简报跨后端接力
 - 可以给外人开一个公开 bot：隔离模式不加载本机任何配置，只开白名单工具，WebFetch 拦内网地址，配置不安全就拒绝启动
@@ -16,9 +16,9 @@
  微信 ilink bot ──长轮询──┐
  QQ 机器人 ──WebSocket───┤                       ┌─ profile "assistant" ─▶ ClaudeBackend ─▶ Agent SDK query({ resume, cwd })
  电视客户端 ──HTTP 长轮询─┼─▶ Channel ─InboundMessage─▶ Dispatcher ─┼─ profile "codex" ─────▶ CodexBackend ─▶ codex exec [resume] --json
- 本地终端 / POST /chat ──┘      ▲                     │ 串行·排队合并 └─ profile "public" ───▶ ClaudeBackend(isolated) + tool-guard
-                                │                     │ /ctx /new /stop /status /handoff
-                                └── sendText(分块、去 Markdown) ◀──┘
+ 本地终端 / POST /chat ──┘      ▲                     │ 串行·排队合并 ├─ profile "agy" ───────▶ AgyBackend ──▶ agy -p --output-format json
+                                │                     │ /ctx /new     └─ profile "public" ───▶ ClaudeBackend(isolated) + tool-guard
+                                └── sendText(分块、去 Markdown) ◀──┘ /stop /status /handoff
                                                       │
                                SessionStore / KVFile（state/，按 chatKey#profile 存会话 id）
    管理面板 :18790（看状态 / 切上下文 / 停止 / 交接 / 注入消息）     发布服务 :18792（工作区 Markdown → 网页）
@@ -27,7 +27,7 @@
 | 目录 | 作用 |
 |---|---|
 | `src/core/` | `dispatcher.ts` 会话路由 + 串行 + 命令；`session-store.ts` / `kv-store.ts` 持久化；`render.ts` Markdown 转纯文本 + 分块；`outbox.ts` 发不出去的消息排队合并补发 |
-| `src/backends/` | `claude.ts`（Agent SDK，每轮一次 `query()`，`resume` 续会话）、`codex.ts`（`codex exec --json`，prompt 走 stdin）、`echo.ts`（演示用，不调模型）、`tool-guard.ts`（隔离模式的工具守卫） |
+| `src/backends/` | `claude.ts`（Agent SDK，每轮一次 `query()`，`resume` 续会话）、`codex.ts`（`codex exec --json`，prompt 走 stdin）、`agy.ts`（Antigravity CLI `agy -p --output-format json`，`--conversation` 续会话）、`echo.ts`（演示用，不调模型）、`tool-guard.ts`（隔离模式的工具守卫） |
 | `src/channels/` | `weixin/`、`qqbot/`、`tv/`、`local/` 四种渠道 |
 | `src/server/` | `panel.ts` 管理面板、`publish.ts` 发布服务 |
 | `src/cli/` | `login-weixin.ts` 微信扫码登录 |
@@ -72,6 +72,7 @@ curl -s -X POST http://127.0.0.1:18800/chat -d '{"text":"你好","user":"alice"}
 
 - **Claude**：本机装好并登录 Claude Code（或设置 `ANTHROPIC_API_KEY`），然后 `/ctx use assistant`。工作区默认是 `workspace/assistant`（不存在会自动创建），往里放 `CLAUDE.md`、skills 就能定制它。
 - **Codex**：本机装好并登录 `codex` CLI，然后 `/ctx use codex`。
+- **agy**（Antigravity CLI）：装好 `agy` CLI 并交互式登录一次（headless 只认缓存凭据），然后 `/ctx use agy`（或直接把 bot 的 `defaultProfile` 设为 `"agy"`）。Windows 下建议在 profile 里配 `agyPath` 指向 `agy.exe` 绝对路径，避免经 `cmd.exe` 传多行 / 长 prompt 被截断。可用 `agy models` 查看模型 slug 填进 `model`。
 - 单独验证某个 profile：`pnpm smoke assistant`（跑两轮，检查续会话）。
 
 终端里日志太吵可以 `GATEWAY_LOG_LEVEL=warn pnpm start`。
@@ -97,16 +98,17 @@ profile 字段（完整见 `src/config.ts`）：
 
 | 字段 | 说明 |
 |---|---|
-| `backend` | `claude` / `codex` / `echo` |
+| `backend` | `claude` / `codex` / `agy` / `echo` |
 | `workspace` | agent 的 cwd，相对路径相对仓库根 |
-| `persona` | 追加到 harness 系统提示的人设 / 输出规则（Claude 每轮下发，改完下一轮生效；Codex 只在新会话首轮注入） |
+| `persona` | 追加到 harness 系统提示的人设 / 输出规则（Claude 每轮下发，改完下一轮生效；Codex / agy 只在新会话首轮注入） |
 | `model` | 覆盖默认模型 |
 | `permissionMode` | Claude：默认 `bypassPermissions`（无头运行，适合个人机器）；也可 `default` / `acceptEdits` / `dontAsk` |
 | `maxTurns`、`disallowedTools` | Claude |
 | `isolated`、`tools`、`systemPrompt` | 隔离模式，见下 |
 | `dangerouslyBypass`、`sandbox`、`turnTimeoutMinutes` | Codex（默认带 `--dangerously-bypass-approvals-and-sandbox`，单轮 30 分钟超时） |
+| `agyPath`、`effort`、`dangerouslySkipPermissions`、`agySandbox`、`turnTimeoutMinutes` | agy（Antigravity CLI `agy -p --output-format json`，默认带 `--dangerously-skip-permissions`；会话续接走 `--conversation <id>`） |
 
-> 非隔离的 Claude / Codex profile 在你的机器上拥有完整的 shell 和文件权限。只把它们挂给只响应你自己的 bot（`allowFrom`）。
+> 非隔离的 Claude / Codex / agy profile 在你的机器上拥有完整的 shell 和文件权限。只把它们挂给只响应你自己的 bot（`allowFrom`）。
 
 ## 渠道接入
 

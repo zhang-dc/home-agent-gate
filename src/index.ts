@@ -4,6 +4,7 @@ import path from "node:path";
 import { loadConfig, loadQQBotCredentials, loadTvToken, loadWeixinCredentials, type BotConfig, type ProfileConfig } from "./config.js";
 import { ClaudeBackend } from "./backends/claude.js";
 import { CodexBackend } from "./backends/codex.js";
+import { AgyBackend } from "./backends/agy.js";
 import { EchoBackend } from "./backends/echo.js";
 import { LocalChannel } from "./channels/local/channel.js";
 import { QQBotChannel } from "./channels/qqbot/channel.js";
@@ -30,6 +31,18 @@ function buildBackend(profile: ProfileConfig): ReasoningBackend {
       model: profile.model,
       dangerouslyBypass: profile.dangerouslyBypass,
       sandbox: profile.sandbox,
+      turnTimeoutMinutes: profile.turnTimeoutMinutes,
+    });
+  }
+  if (profile.backend === "agy") {
+    return new AgyBackend({
+      workspace: profile.workspace,
+      persona: profile.persona,
+      model: profile.model,
+      effort: profile.effort,
+      agyPath: profile.agyPath,
+      dangerouslySkipPermissions: profile.dangerouslySkipPermissions,
+      sandbox: profile.agySandbox,
       turnTimeoutMinutes: profile.turnTimeoutMinutes,
     });
   }

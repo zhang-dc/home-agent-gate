@@ -19,7 +19,7 @@ const WeixinCredentialsSchema = z.object({
  */
 const ProfileSchema = z.object({
   /** "echo" is a zero-dependency demo backend that just repeats the prompt. */
-  backend: z.enum(["claude", "codex", "echo"]),
+  backend: z.enum(["claude", "codex", "agy", "echo"]),
   /** Working directory the agent runs in — its context root. Relative paths resolve against the repo root. */
   workspace: z.string(),
   /** Identity / tone / output rules appended to the harness system prompt. */
@@ -47,6 +47,15 @@ const ProfileSchema = z.object({
   dangerouslyBypass: z.boolean().optional(),
   sandbox: z.enum(["read-only", "workspace-write", "danger-full-access"]).optional(),
   turnTimeoutMinutes: z.number().positive().optional(),
+  // --- agy only ---
+  /** Path/name of the agy executable; default "agy" on PATH. */
+  agyPath: z.string().optional(),
+  /** Reasoning effort: low | medium | high | xhigh | max. */
+  effort: z.enum(["low", "medium", "high", "xhigh", "max"]).optional(),
+  /** false: rely on permissions.allow rules instead of --dangerously-skip-permissions. */
+  dangerouslySkipPermissions: z.boolean().optional(),
+  /** true: pass --sandbox (OS terminal sandbox). */
+  agySandbox: z.boolean().optional(),
 });
 
 const QQBotCredentialsSchema = z.object({
@@ -180,6 +189,15 @@ const ConfigSchema = z
     bots: z.record(z.string(), BotSchema),
   })
   .check((ctx) => {
+    for (const [name, profile] of Object.entries(ctx.value.profiles)) {
+      if (profile.isolated && profile.backend !== "claude") {
+        ctx.issues.push({
+          code: "custom",
+          message: `profile "${name}": backend "${profile.backend}" does not support isolated mode`,
+          input: name,
+        });
+      }
+    }
     for (const [botId, bot] of Object.entries(ctx.value.bots)) {
       for (const name of [...bot.profiles, bot.defaultProfile]) {
         if (!ctx.value.profiles[name]) {

@@ -28,6 +28,12 @@
       "persona": "You are a coding assistant reached through a chat app. Reply in short plain text.",
       "turnTimeoutMinutes": 30
     },
+    "agy": {
+      "backend": "agy",
+      "workspace": "workspace/assistant",
+      "persona": "You are a personal assistant powered by Antigravity CLI, reached through a chat app. Reply in short plain text.",
+      "turnTimeoutMinutes": 30
+    },
     "public": {
       "backend": "claude",
       "workspace": "workspace/public",
@@ -40,7 +46,7 @@
   "bots": {
     "local": {
       "channel": "local",
-      "profiles": ["echo", "assistant", "codex"],
+      "profiles": ["echo", "assistant", "codex", "agy"],
       "defaultProfile": "echo",
       "local": {
         "stdin": true,
@@ -50,14 +56,14 @@
     "wechat": {
       "enabled": false,
       "channel": "weixin",
-      "profiles": ["assistant", "codex"],
+      "profiles": ["assistant", "codex", "agy"],
       "defaultProfile": "assistant",
       "weixin": { "tokenFile": "secrets/weixin.json" }
     },
     "qq": {
       "enabled": false,
       "channel": "qqbot",
-      "profiles": ["assistant", "codex"],
+      "profiles": ["assistant", "codex", "agy"],
       "defaultProfile": "assistant",
       "qqbot": { "credentialsFile": "secrets/qqbot.json" }
     },

@@ -1,7 +1,11 @@
 import { spawn, spawnSync } from "node:child_process";
 
-import type { ReasoningBackend, TurnRequest, TurnResult } from "../core/backend.js";
+import { BackendQuotaExceededError, type ReasoningBackend, type TurnRequest, type TurnResult } from "../core/backend.js";
 import { createLogger } from "../util/logger.js";
+
+function isUsageQuotaError(message: string): boolean {
+  return /\busage limit\b|\bhit your\b.{0,20}\blimit\b|\brate.?limit\b|\b429\b|quota.{0,20}(exceeded|exhausted)/i.test(message);
+}
 
 export interface CodexBackendConfig {
   workspace: string;
@@ -135,6 +139,8 @@ export class CodexBackend implements ReasoningBackend {
     }
     if (errorText || exitCode !== 0 || !text) {
       const detail = errorText || stderrTail.trim().split("\n").slice(-3).join("\n") || `exit code ${exitCode}`;
+      // Surface quota exhaustion so the dispatcher can fall back to the next backend.
+      if (isUsageQuotaError(detail)) throw new BackendQuotaExceededError(this.id);
       return { text: detail, sessionId, isError: true };
     }
     return { text, sessionId, isError: false, numTurns: 1 };

@@ -7,6 +7,7 @@
  */
 import fs from "node:fs";
 
+import { AgyBackend } from "../src/backends/agy.js";
 import { ClaudeBackend } from "../src/backends/claude.js";
 import { CodexBackend } from "../src/backends/codex.js";
 import { EchoBackend } from "../src/backends/echo.js";
@@ -26,16 +27,34 @@ const backend: ReasoningBackend =
   profile.backend === "echo"
     ? new EchoBackend()
     : profile.backend === "codex"
-      ? new CodexBackend({ workspace: profile.workspace, persona: profile.persona, model: profile.model })
-      : new ClaudeBackend({
+      ? new CodexBackend({
           workspace: profile.workspace,
           persona: profile.persona,
           model: profile.model,
-          permissionMode: profile.permissionMode,
-          isolated: profile.isolated,
-          tools: profile.tools,
-          systemPrompt: profile.systemPrompt,
-        });
+          dangerouslyBypass: profile.dangerouslyBypass,
+          sandbox: profile.sandbox,
+          turnTimeoutMinutes: profile.turnTimeoutMinutes,
+        })
+      : profile.backend === "agy"
+        ? new AgyBackend({
+            workspace: profile.workspace,
+            persona: profile.persona,
+            model: profile.model,
+            effort: profile.effort,
+            agyPath: profile.agyPath,
+            dangerouslySkipPermissions: profile.dangerouslySkipPermissions,
+            sandbox: profile.agySandbox,
+            turnTimeoutMinutes: profile.turnTimeoutMinutes,
+          })
+        : new ClaudeBackend({
+            workspace: profile.workspace,
+            persona: profile.persona,
+            model: profile.model,
+            permissionMode: profile.permissionMode,
+            isolated: profile.isolated,
+            tools: profile.tools,
+            systemPrompt: profile.systemPrompt,
+          });
 
 console.log(`profile "${name}" (${backend.id}) turn 1...`);
 const r1 = await backend.runTurn({ prompt: "Remember the code word 'blue-heron'. Reply with one short sentence." });

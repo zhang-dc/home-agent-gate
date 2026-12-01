@@ -27,3 +27,10 @@ export interface ReasoningBackend {
   readonly id: string;
   runTurn(req: TurnRequest): Promise<TurnResult>;
 }
+
+export class BackendQuotaExceededError extends Error {
+  constructor(backend: string) {
+    super(`${backend} usage quota exhausted`);
+    this.name = "BackendQuotaExceededError";
+  }
+}

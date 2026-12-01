@@ -1,7 +1,7 @@
 {
   "name": "home-agent-gate",
   "version": "0.1.0",
-  "description": "IM <-> AI agent gateway: message/access layer in-house, reasoning delegated to agent harnesses (Claude Agent SDK / Codex CLI)",
+  "description": "IM <-> AI agent gateway: message/access layer in-house, reasoning delegated to agent harnesses (Claude Agent SDK / Codex CLI / Antigravity CLI)",
   "type": "module",
   "private": true,
   "license": "MIT",

@@ -1,5 +1,5 @@
 import type { Channel, InboundMessage } from "./envelope.js";
-import type { ReasoningBackend } from "./backend.js";
+import { BackendQuotaExceededError, type ReasoningBackend } from "./backend.js";
 import { SessionStore } from "./session-store.js";
 import { KVFile } from "./kv-store.js";
 import { chunkText, markdownToPlainText } from "./render.js";
@@ -35,6 +35,11 @@ function renderPromptPart(m: InboundMessage): string {
 
 export const HANDOFF_BRIEF_PROMPT =
   "现在要把这段对话交接给另一个助手继续。请把到目前为止的任务背景、关键结论、涉及的文件/数据/代码位置、未完成事项，写成一份简洁的交接简报（纯文本，400 字以内）。只输出简报本身，不要任何开场白。";
+
+/** Backends tried when one reports its usage quota exhausted (skips unconfigured / already-tried profiles). */
+const QUOTA_FALLBACK_ORDER = ["agy", "codex"];
+
+const backendLabel = (id: string) => id.charAt(0).toUpperCase() + id.slice(1);
 
 /**
  * Wires one channel to a set of named reasoning contexts (profiles).
@@ -310,23 +315,52 @@ export class Dispatcher {
   }
 
   private async runTurn(msg: InboundMessage, prompt: string, images: string[], state: ChatState): Promise<void> {
-    const profile = this.activeProfile(msg.chatKey);
+    let profile = this.activeProfile(msg.chatKey);
     const backend = this.opts.profiles.get(profile)!;
-    const sessionKey = this.sessionKey(msg.chatKey, profile);
     const abort = new AbortController();
     state.abort = abort;
-    const sessionId = this.opts.sessions.get(sessionKey);
-    log.info(`${msg.chatKey}: turn start (ctx=${profile}, session=${sessionId ?? "new"}, ${prompt.length} chars)`);
 
-    void this.channel.setTyping(msg.from, true).catch(() => {});
-    try {
-      const result = await backend.runTurn({
-        prompt,
+    const run = async (target: ReasoningBackend, input: string) => {
+      const sessionKey = this.sessionKey(msg.chatKey, profile);
+      const sessionId = this.opts.sessions.get(sessionKey);
+      log.info(`${msg.chatKey}: turn start (ctx=${profile}, session=${sessionId ?? "new"}, ${input.length} chars)`);
+      const result = await target.runTurn({
+        prompt: input,
         ...(images.length ? { images } : {}),
         sessionId,
         abortSignal: abort.signal,
       });
       if (result.sessionId) this.opts.sessions.set(sessionKey, result.sessionId);
+      return result;
+    };
+
+    void this.channel.setTyping(msg.from, true).catch(() => {});
+    try {
+      let result;
+      let current = backend;
+      let input = prompt;
+      const attempted = new Set<string>([current.id]);
+      // Quota fallback: when a backend throws BackendQuotaExceededError, hand
+      // the turn to another configured fallback backend not yet tried.
+      for (;;) {
+        try {
+          result = await run(current, input);
+          break;
+        } catch (error) {
+          if (abort.signal.aborted || !(error instanceof BackendQuotaExceededError)) throw error;
+          const nextId = QUOTA_FALLBACK_ORDER.find((id) => !attempted.has(id) && this.opts.profiles.get(id)?.id === id);
+          const next = nextId ? this.opts.profiles.get(nextId) : undefined;
+          if (!nextId || !next) throw error;
+
+          attempted.add(nextId);
+          log.warn(`${msg.chatKey}: ${current.id} usage quota exhausted, falling back to ${nextId} for this turn`);
+          await this.reply(msg, `${backendLabel(current.id)} 用量额度已耗尽，这条消息改由 ${backendLabel(nextId)} 处理。`);
+          abort.signal.throwIfAborted();
+          profile = nextId;
+          input = `[${backendLabel(current.id)} 因用量额度耗尽而中断了本轮。接手下面的用户请求。如果任务涉及修改或外部操作，先核对是否已部分完成，避免重复执行。]\n\n${input}`;
+          current = next;
+        }
+      }
 
       const cost = result.costUsd != null ? ` cost=$${result.costUsd.toFixed(4)}` : "";
       log.info(`${msg.chatKey}: turn done (ctx=${profile}, error=${result.isError}${cost})`);
@@ -343,7 +377,10 @@ export class Dispatcher {
         await this.reply(msg, "已停止。");
       } else {
         log.error(`${msg.chatKey}: turn failed: ${String(err)}`);
-        await this.reply(msg, this.opts.errorNotice ?? "出错了，这条消息没有处理成功。");
+        const notice = err instanceof BackendQuotaExceededError
+          ? "各后端的用量额度都已耗尽，这条消息暂时无法处理。"
+          : "出错了，这条消息没有处理成功。";
+        await this.reply(msg, this.opts.errorNotice ?? notice);
       }
     } finally {
       void this.channel.setTyping(msg.from, false).catch(() => {});
